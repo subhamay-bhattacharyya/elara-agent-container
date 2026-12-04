@@ -2,10 +2,9 @@
 
 ## Completed ✅
 
-- [x] AWS
-- [x] Amazon
+
 
 ## Pending 🏗️
 
-- [ ] Amazon
-- [ ] AWS
+- [ ] ECS Repository
+- [ ] AI Agent Code
