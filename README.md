@@ -1,249 +1,120 @@
 # Elara Customer Support AI Agent Container
 
 <!-- Row 1: Status - Most Important -->
-[![Release](https://img.shields.io/github/v/release/subhamay-bhattacharyya/elara-agent-container?label=Release)](https://github.com/subhamay-bhattacharyya/elara-agent-container/releases)&nbsp;[![Release Workflow](https://github.com/subhamay-bhattacharyya/elara-agent-container/actions/workflows/release.yaml/badge.svg)](https://github.com/subhamay-bhattacharyya/elara-agent-container/actions/workflows/release.yaml)&nbsp;[![Issues](https://img.shields.io/github/issues/subhamay-bhattacharyya/elara-agent-container)](https://github.com/subhamay-bhattacharyya/elara-agent-container/issues)&nbsp;[![Last Commit](https://img.shields.io/github/last-commit/subhamay-bhattacharyya/elara-agent-container)](https://github.com/subhamay-bhattacharyya/elara-agent-container/commits)
+[![Issues](https://img.shields.io/github/issues/subhamay-bhattacharyya/elara-agent-container)](https://github.com/subhamay-bhattacharyya/elara-agent-container/issues)&nbsp;[![Last Commit](https://img.shields.io/github/last-commit/subhamay-bhattacharyya/elara-agent-container)](https://github.com/subhamay-bhattacharyya/elara-agent-container/commits)
 
-<!-- Row 2: Code Quality -->
-[![Top Language](https://img.shields.io/badge/Languages-Python%20%7C%20YAML-blue)](https://github.com/subhamay-bhattacharyya/elara-agent-container)&nbsp;[![Commits](https://img.shields.io/github/commit-activity/t/subhamay-bhattacharyya/elara-agent-container)](https://github.com/subhamay-bhattacharyya/elara-agent-container/commits)
-
-<!-- Row 3: Tech Stack -->
+<!-- Row 2: Tech Stack -->
 [![CloudFormation](https://img.shields.io/badge/CloudFormation-IaC-orange?logo=amazonaws&logoColor=white)](https://aws.amazon.com/cloudformation/)&nbsp;[![Built with Claude Code](https://img.shields.io/badge/Built_with-Claude_Code-D97757?logo=anthropic&logoColor=white)](https://claude.ai/)
-
-<!-- Row 4: Repository Info -->
-[![Files](https://img.shields.io/github/directory-file-count/subhamay-bhattacharyya/elara-agent-container)](https://github.com/subhamay-bhattacharyya/elara-agent-container)&nbsp;[![Repo Size](https://img.shields.io/github/repo-size/subhamay-bhattacharyya/elara-agent-container)](https://github.com/subhamay-bhattacharyya/elara-agent-container)&nbsp;[![Release Date](https://img.shields.io/github/release-date/subhamay-bhattacharyya/elara-agent-container)](https://github.com/subhamay-bhattacharyya/elara-agent-container/releases)
-
-<!-- Row 5: Custom Metrics -->
-[![Custom Endpoint](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/bsubhamay/4e04d93210734804e06940d00ed07008/raw/elara-agent-container.json)](https://gist.github.com/subhamay-bhattacharyya/4e04d93210734804e06940d00ed07008)
 
 ---
 
-This repository contains nested CloudFormation templates for deploying S3 buckets with security best practices and optional policy enforcement.
+Infrastructure for the Elara customer support AI agent container. The repository contains a root CloudFormation stack that provisions the container registry (ECR) for the agent image, using a nested stack template hosted in S3.
 
-## Overview
+## Repository Layout
 
-This is a **nested stack template** designed to be invoked from a parent/root CloudFormation stack. Templates are stored in this repository and should be uploaded to an S3 bucket for reference by parent stacks.
+```text
+cloudformation/
+├── template.yaml          # Root CloudFormation template (agent-core stack)
+├── parameters.json        # Parameter values passed to the root stack at deploy time
+└── stack-config.json      # Stack name, template file and parameter file used by the workflows
 
-## Template Files
+.env/
+└── environments.yaml      # Maps GitHub environments (ci, devl) to AWS accounts and regions
 
-### CloudFormation Templates
+.github/workflows/
+├── ci.yaml                # Load-config and CI build workflow (manual trigger)
+├── deploy.yaml            # Deploys the root stack to a selected environment
+├── delete.yaml            # Deletes the root stack (requires typing the stack name)
+├── build-push-ecr-test.yaml # Builds and pushes the agent image to ECR
+├── setup-environments.yaml  # Sets up GitHub/AWS environments
+├── create-branch.yaml     # Creates a feature branch when an issue is assigned
+├── notify.yaml            # Slack notification on new PRs and issues
+└── claude*.yaml           # Claude Code review and @claude automation
+```
 
-- **`templates/s3-bucket.yaml`** — Nested template for S3 bucket creation (versioning, public access blocking)
-- **`templates/s3-bucket-policy.yaml`** — Optional nested template for S3 bucket policy (encryption enforcement, secure transport)
+## Root Stack: `cloudformation/template.yaml`
 
-### Parameter Files
+The root stack creates:
 
-- **`parameters/parameters.json`** — Parameter values for development environment
+- **ECR repository** (`ECRRepository`): a nested stack that creates the `agent-core` repository, encrypted with the configured KMS key.
 
-## Template Features
+### Nested Template
 
-### S3 Bucket Template (s3-bucket.yaml)
+The nested template is not in this repository. It is fetched at deploy time from the templates bucket named by `NestedStacksS3BucketName`:
 
-- ✅ Versioning enabled by default
-- ✅ Public Access Blocking
-- ✅ Smart bucket naming (project prefix, account ID, environment, region)
-- ✅ Optional CI suffix support
+| Nested stack | Template key in the templates bucket |
+| ------------ | ------------------------------------ |
+| `ECRRepository` | `cfn-nested-aws-ecr-repository/template.yaml` |
 
-### S3 Bucket Policy Template (s3-bucket-policy.yaml)
+The templates bucket must be readable by the principal that deploys the stack.
 
-- ✅ Encryption enforcement on uploads
-- ✅ Secure transport enforcement (HTTPS only)
-- ✅ Optional/conditional policy rules
-
-## Parameters
-
-### S3 Bucket Parameters
+### Parameters
 
 | Parameter | Type | Default | Description |
-| ----------- | ------ | --------- | ------------- |
-| `ProjectName` | String | — | Project name to use as bucket prefix (required) |
-| `BucketBaseName` | String | `cfn-bucket` | Base name for S3 bucket |
-| `environment` | String | `devl` | Deployment environment (devl, stag, prod) |
-| `CiSuffix` | String | `""` | Optional CI suffix to append to bucket name |
+| --------- | ---- | ------- | ----------- |
+| `NestedStacksS3BucketName` | String | Templates bucket name | S3 bucket that stores the nested templates (3–63 chars, lowercase, digits, `.` and `-`) |
+| `ProjectName` | String | `elara` | Project name used as a resource prefix (lowercase, digits, hyphens; max 20 chars) |
+| `KmsKey` | String | `SB-KMS` | KMS key for encryption. Accepts a key name (`my-key`, converted to `alias/my-key`), an alias (`alias/my-key`), or a key ARN. Leave empty for no KMS encryption |
+| `CiSuffix` | String | `""` | Optional suffix for CI/ephemeral deployments |
 
-### S3 Bucket Policy Parameters
+### Outputs
 
-**Generic (Standalone) Mode:**
+| Output | Description |
+| ------ | ----------- |
+| `ECRRepositoryName` | Name of the ECR repository |
+| `ECRRepositoryNameArn` | ARN of the ECR repository |
+| `ECRRepositoryUri` | URI of the ECR repository (used to push images) |
 
-| Parameter | Type | Description |
-| ----------- | ------ | ------------- |
-| `BucketName` | String | Direct bucket name (use for any bucket) |
+## Deployment
 
-**Integrated Mode (with bucket template):**
+### Configuration Files
 
-| Parameter | Type | Default | Description |
-| ----------- | ------ | --------- | ------------- |
-| `ProjectName` | String | — | Project name (must match bucket template) |
-| `BucketBaseName` | String | `cfn-bucket` | Base name (must match bucket template) |
-| `environment` | String | `devl` | Environment (must match bucket template) |
-| `CiSuffix` | String | `""` | CI suffix (must match bucket template) |
+- `cloudformation/stack-config.json` sets the stack name (`elara-agent-container-stack`), the template file, and the parameter file. The deploy, CI and delete workflows read it.
+- `cloudformation/parameters.json` holds parameter values for the root stack:
 
-**Usage:** If `BucketName` is provided (non-empty), it takes precedence. Otherwise, the bucket name is constructed from ProjectName/BucketBaseName/environment/CiSuffix.
+  ```json
+  {
+    "KmsKey": "SB-KMS",
+    "ProjectName": "elara",
+    "CiSuffix": ""
+  }
+  ```
 
-## Outputs
+  Only keys that exist in `template.yaml` may appear here. CloudFormation rejects unknown parameter keys.
 
-### S3 Bucket Template Outputs
+### Workflows
 
-- `S3BucketName` — S3 bucket name
-- `S3BucketArn` — S3 bucket ARN
+| Workflow | Trigger | Purpose |
+| -------- | ------- | ------- |
+| Deploy Stack (`deploy.yaml`) | Manual (`workflow_dispatch`), pick an environment | Deploys the root stack |
+| Delete Stack (`delete.yaml`) | Manual, pick an environment and type the stack name to confirm | Deletes the root stack |
+| CI Build Workflow (`ci.yaml`) | Manual. Push and pull request triggers are commented out | Loads stack config |
+| Build and Push to ECR (`build-push-ecr-test.yaml`) | Manual, pick an environment | Builds the agent image and pushes it to the ECR repository |
 
-### S3 Bucket Policy Template Outputs
+### Manual Deployment
 
-- `BucketName` — Bucket name with policy applied
-- `PolicyStatus` — Policy application status (Applied)
-
-## Usage
-
-### 1. Upload Templates to S3
-
-```bash
-aws s3 cp templates/s3-bucket.yaml s3://your-cfn-bucket/templates/s3-bucket.yaml
-aws s3 cp templates/s3-bucket-policy.yaml s3://your-cfn-bucket/templates/s3-bucket-policy.yaml
-```
-
-### 2. Reference from Parent Stack
-
-In your parent/root CloudFormation template:
-
-```yaml
-S3BucketNestedStack:
-  Type: AWS::CloudFormation::Stack
-  Properties:
-    TemplateURL: https://s3.amazonaws.com/your-cfn-bucket/templates/s3-bucket.yaml
-    Parameters:
-      ProjectName: !Ref ProjectName
-      BucketBaseName: cfn-bucket
-      environment: !Ref Environment
-      CiSuffix: !Ref CiSuffix
-    Tags:
-      - Key: Environment
-        Value: !Ref Environment
-
-S3PolicyNestedStack:
-  Type: AWS::CloudFormation::Stack
-  DependsOn: S3BucketNestedStack
-  Properties:
-    TemplateURL: https://s3.amazonaws.com/your-cfn-bucket/templates/s3-bucket-policy.yaml
-    Parameters:
-      BucketName: !GetAtt S3BucketNestedStack.Outputs.S3BucketName
-      ProjectName: ""
-      BucketBaseName: cfn-bucket
-      environment: !Ref Environment
-      CiSuffix: !Ref CiSuffix
-    Tags:
-      - Key: Environment
-        Value: !Ref Environment
-
-Outputs:
-  BucketName:
-    Value: !GetAtt S3BucketNestedStack.Outputs.S3BucketName
-  BucketArn:
-    Value: !GetAtt S3BucketNestedStack.Outputs.S3BucketArn
-```
-
-### 3. Deploy Using AWS CLI
-
-#### Option A: Deploy Bucket Only
+`aws cloudformation deploy` takes `--parameter-overrides` as `Key=Value` pairs, not a JSON file. Pass the values from `parameters.json` this way (`CiSuffix` defaults to empty, so it can be omitted):
 
 ```bash
-# Development (without CI prefix)
-aws cloudformation create-stack \
-  --stack-name cfn-s3-bucket-dev \
-  --template-body file://templates/s3-bucket.yaml \
-  --parameters file://parameters/dev.json
-
-# Staging (without CI prefix)
-aws cloudformation create-stack \
-  --stack-name cfn-s3-bucket-stag \
-  --template-body file://templates/s3-bucket.yaml \
-  --parameters file://parameters/staging.json
-
-# Production (without CI prefix)
-aws cloudformation create-stack \
-  --stack-name cfn-s3-bucket-prod \
-  --template-body file://templates/s3-bucket.yaml \
-  --parameters file://parameters/prod.json
+aws cloudformation deploy \
+  --template-file cloudformation/template.yaml \
+  --stack-name elara-agent-container-stack \
+  --parameter-overrides ProjectName=elara KmsKey=SB-KMS \
+  --region us-east-1
 ```
 
-#### Option B: Deploy Bucket + Policy (Recommended)
+The deploy workflow passes `parameters.json` through its reusable workflow, so the JSON file is used there.
+
+### Validation
 
 ```bash
-# Deploy bucket first
-aws cloudformation create-stack \
-  --stack-name cfn-s3-bucket-dev \
-  --template-body file://templates/s3-bucket.yaml \
-  --parameters file://parameters/dev.json
-
-# Wait for bucket to be created
-aws cloudformation wait stack-create-complete --stack-name cfn-s3-bucket-dev
-
-# Get the bucket name from stack outputs
-BUCKET_NAME=$(aws cloudformation describe-stacks \
-  --stack-name cfn-s3-bucket-dev \
-  --query 'Stacks[0].Outputs[?OutputKey==`S3BucketName`].OutputValue' \
-  --output text)
-
-#### Using Integrated Mode (with bucket template parameters)
-
-```bash
-aws cloudformation create-stack \
-  --stack-name cfn-s3-policy-dev \
-  --template-body file://templates/s3-bucket-policy.yaml \
-  --parameters file://parameters/policy-dev.json
+aws cloudformation validate-template --template-body file://cloudformation/template.yaml
 ```
 
-#### Using Generic Mode (standalone with direct bucket name)
+## Notes
 
-```bash
-aws cloudformation create-stack \
-  --stack-name cfn-s3-policy-dev \
-  --template-body file://templates/s3-bucket-policy.yaml \
-  --parameters \
-    ParameterKey=BucketName,ParameterValue=my-existing-bucket \
-    ParameterKey=ProjectName,ParameterValue=""
-```
-
-#### Option C: Deploy with CI Suffix
-
-```bash
-# Development with CI suffix (e.g., for GitLab CI)
-aws cloudformation create-stack \
-  --stack-name cfn-s3-bucket-dev-ci \
-  --template-body file://templates/s3-bucket.yaml \
-  --parameters \
-    ParameterKey=ProjectName,ParameterValue=myproject \
-    ParameterKey=BucketBaseName,ParameterValue=cfn-bucket \
-    ParameterKey=environment,ParameterValue=devl \
-    ParameterKey=CiSuffix,ParameterValue=$CI_PIPELINE_ID
-```
-
-## Bucket Naming Convention
-
-The templates generate bucket names using the following pattern:
-
-**Without CI Suffix:**
-
-```bash
-{ProjectName}-{BucketBaseName}-{AccountId}-{Environment}-{Region}
-```
-
-Example: `myproject-cfn-bucket-123456789012-devl-us-east-1`
-
-**With CI Suffix:**
-
-```bash
-{ProjectName}-{BucketBaseName}-{AccountId}-{Environment}-{Region}-{CiSuffix}
-```
-
-Example: `myproject-cfn-bucket-123456789012-devl-us-east-1-pipeline-12345`
-
-## Best Practices Implemented
-
-- ✅ Versioning enabled by default
-- ✅ Public access blocked by default
-- ✅ Smart bucket naming with project prefix, account ID, environment, and region
-- ✅ Optional CI suffix support for unique deployments
-- ✅ Optional policy enforcement (encryption and secure transport)
-- ✅ Export values for cross-stack references
+- Deleting or replacing the nested stacks uses `DeletionPolicy: Delete`. Removing a resource from the template deletes it on the next stack update.
+- Nothing in this repository runs automatically on push. Deployments are manual.
 
 ## License
 

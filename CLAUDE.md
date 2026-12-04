@@ -4,263 +4,139 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-This is a **CloudFormation template repository** that provides reusable nested stack templates for deploying S3 buckets with security best practices. Templates follow the nested stack pattern and are designed to be referenced by parent CloudFormation stacks.
+This is a **CloudFormation repository** for the Elara agent container infrastructure. The root stack in `cloudformation/template.yaml` creates an ECR repository for the agent image through a nested stack whose template lives in S3.
 
 **Key characteristics:**
 
-- Nested CloudFormation templates (referenced via `TemplateURL`)
-- Parameterized bucket naming with account ID, environment, and region
-- S3 security defaults: versioning enabled, public access blocked
-- Optional S3 bucket policy enforcement (encryption, secure transport)
-- Automated semantic versioning and releases
-- AWS OIDC authentication for CI/CD deployments
+- Root stack template with a nested stack (`AWS::CloudFormation::Stack`) referenced via `TemplateURL`
+- Nested templates are stored in an S3 bucket named by the `NestedStacksS3BucketName` parameter, not in this repo
+- KMS encryption is configurable through the `KmsKey` parameter
+- Deployments are manual (`workflow_dispatch`); push and PR triggers are commented out in `ci.yaml`
+- AWS OIDC authentication for GitHub Actions deployments
 
 ## Project Structure
 
 ```text
-templates/
-├── s3-bucket.yaml                # Nested template: S3 bucket creation
-└── s3-bucket-policy.yaml         # Nested template: S3 bucket policy
+cloudformation/
+├── template.yaml          # Root CloudFormation template (agent-core stack)
+├── parameters.json        # Parameter values for the root stack
+└── stack-config.json      # Stack name, template file and parameter file for the workflows
 
-parameters/
-├── dev.json                       # Parameters for development environment
-├── staging.json                   # Parameters for staging environment
-├── prod.json                      # Parameters for production environment
-├── policy-dev.json                # Bucket policy parameters (development)
-├── policy-staging.json            # Bucket policy parameters (staging)
-└── policy-prod.json               # Bucket policy parameters (production)
+.env/
+└── environments.yaml      # GitHub environments (ci, devl) mapped to AWS accounts; regions
 
 .github/workflows/
-├── ci.yaml                        # Validates, deploys, and cleans up templates
-├── release.yaml                   # Semantic release on push to main
-└── create-branch.yaml             # Auto-create feature branches from issues
-
-scripts/plugins/
-├── release.config.js              # Semantic-release configuration
-└── (other release plugins)        # Custom commit analysis, notes generation
-
-.claude/
-├── settings.json                  # Claude Code workspace settings
-└── settings.local.json            # Local overrides
+├── ci.yaml                # Load-config and CI build (manual)
+├── deploy.yaml            # Deploys the root stack
+├── delete.yaml            # Deletes the root stack (requires typing the stack name)
+├── build-push-ecr-test.yaml # Builds and pushes the agent image to ECR
+├── setup-environments.yaml  # Sets up GitHub/AWS environments
+├── create-branch.yaml     # Creates feature branches when issues are assigned
+├── notify.yaml            # Slack notification for new PRs and issues
+└── claude*.yaml           # Claude Code review and @claude automation
 
 .devcontainer/
-└── devcontainer.json              # Dev container setup (Node.js 20)
+└── devcontainer.json      # Dev container setup (Node.js 20)
 
-package.json                       # Dependencies: semantic-release, commitizen
-README.md                          # Template documentation and usage examples
+README.md                  # Repository documentation
+CHANGELOG.md               # Historical changelog (from a prior release process)
+PROGRESS.md                # Project progress tracker
 ```
 
-## Development Commands
+## Key Architecture
 
-### Install dependencies
+### Root Stack and Nested Template
 
-```bash
-npm ci
-```
+- `cloudformation/template.yaml` declares the `ECRRepository` nested stack
+- `TemplateURL` points to `cfn-nested-aws-ecr-repository/template.yaml` in the bucket named by `NestedStacksS3BucketName`
+- The nested stack receives `ProjectName`, `RepositoryBaseName` (`agent-core`), `KmsKeyArn` (`alias/${KmsKey}`) and `CiSuffix`
+- Outputs (`ECRRepositoryName`, `ECRRepositoryNameArn`, `ECRRepositoryUri`) are read with `!GetAtt ECRRepository.Outputs.<Key>`
 
-### Trigger semantic release (usually automatic on main)
+### Parameters
 
-```bash
-npm run release
-```
+| Parameter | Default | Notes |
+| --------- | ------- | ----- |
+| `NestedStacksS3BucketName` | Templates bucket | Must be readable by the deploying principal |
+| `ProjectName` | `elara` | Resource prefix |
+| `KmsKey` | `SB-KMS` | Key name, alias, or ARN; empty for no KMS encryption |
+| `CiSuffix` | `""` | Suffix for CI/ephemeral deployments |
 
-### Commit with conventional commit format
+`parameters.json` may only contain keys defined in `template.yaml`. CloudFormation rejects unknown keys at deploy time, so remove the key from `parameters.json` whenever you remove a parameter from the template.
 
-```bash
-npx cz commit
-```
+## Key Files
 
-Select `feat`, `fix`, or `chore` type. Only `feat` and `fix` trigger releases.
+### `cloudformation/template.yaml`
 
-## Key Architecture Concepts
+- **Purpose:** Root stack for the agent-core container infrastructure
+- **Resources:** `ECRRepository` (nested stack, `DeletionPolicy: Delete`, `UpdateReplacePolicy: Delete`)
+- **Outputs:** ECR repository name, ARN and URI
+- **Metadata:** `AWS::CloudFormation::Interface` parameter groups and labels for the console
 
-### Nested Stack Pattern
+### `cloudformation/stack-config.json`
 
-This repo provides **nested stack templates** — templates that are referenced from parent/root CloudFormation stacks via `TemplateURL`. The templates are self-contained and export outputs for cross-stack references.
+Stack name (`elara-agent-container-stack`), template file and parameter file. The deploy, CI and delete workflows read this file, so changing these paths changes what the workflows deploy.
 
-- **Parent stack** calls: `AWS::CloudFormation::Stack` with `TemplateURL` pointing to S3
-- **Nested templates** output values via `Outputs` section with `Export`
-- Parent retrieves outputs via `!GetAtt NestedStack.Outputs.OutputKey`
+### `.github/workflows/deploy.yaml`
 
-### Bucket Naming Convention
+Manual deploy. Loads `stack-config.json` and calls the reusable `cfn-deploy-wf` workflow with the template and parameter file.
 
-Bucket names follow a deterministic pattern driven by parameters:
+### `.github/workflows/delete.yaml`
 
-```bash
-{ProjectName}-{BucketBaseName}-{AccountId}-{Environment}-{Region}[-{CiSuffix}]
-```
-
-Example: `myproject-cfn-bucket-123456789012-devl-us-east-1`
-
-This ensures:
-
-- Uniqueness across AWS accounts and regions
-- Environment isolation
-- Consistent naming for infrastructure automation
-
-### Parameter-Driven Configuration
-
-Both templates accept parameters to support:
-
-- **Standalone mode**: Direct bucket name provided
-- **Integrated mode**: Bucket name constructed from project/environment parameters
-
-The `s3-bucket-policy.yaml` template checks if `BucketName` is provided; if not, it constructs the name using the same parameters as the bucket template.
-
-## Key Files to Understand
-
-### `templates/s3-bucket.yaml`
-
-**Purpose:** Creates an S3 bucket with security defaults
-
-**Key inputs:**
-
-- `ProjectName` (required): Project prefix
-- `BucketBaseName` (default: `cfn-bucket`): Base name component
-- `environment`: Environment label (devl, stag, prod)
-- `CiSuffix`: Optional suffix for CI/CD unique deployments
-
-**Key outputs:**
-
-- `S3BucketName`: Bucket name (exported for parent stack)
-- `S3BucketArn`: Bucket ARN
-
-**Features:**
-
-- Versioning enabled by default
-- Public access blocking enabled (all 4 options)
-- Conditional naming: different bucket name with/without CI suffix
-
-### `templates/s3-bucket-policy.yaml`
-
-**Purpose:** Applies an optional S3 bucket policy for encryption and transport security
-
-**Key inputs:** Same as bucket template, plus `BucketName` (standalone mode)
-
-**Behavior:**
-
-- If `BucketName` provided (non-empty), use it directly
-- Otherwise, construct name from ProjectName/BucketBaseName/environment/CiSuffix
-- Enforces S3 encryption on PutObject
-- Enforces HTTPS-only transport
+Manual delete. The `confirm-stack-name` input must match the stack name in `stack-config.json`.
 
 ### `.github/workflows/ci.yaml`
 
-**Triggered on:**
-
-- Manual workflow_dispatch (anytime)
-- Pull requests (any branch)
-- Pushes to `feature/**` and `bug/**` branches
-
-**Path filter:** Only runs if changes to `templates/`, `parameters/`, or `.github/workflows/ci.yaml`
-
-**Phases:**
-
-1. **Validation:** `aws cloudformation validate-template` on both templates
-2. **Deployment:** Creates CloudFormation stacks in CI environment
-3. **Cleanup:** Destroys stacks (policy stack first, then bucket) for ephemeral testing
-
-**Environment setup:**
-
-- Reads config from GitHub environment variables: `AWS_REGION`, `AWS_ACCOUNT_ID`, `OIDC_ROLE_NAME`, `CFN_TEMPLATES_S3_BUCKET`
-- Uses AWS OIDC for keyless authentication via `aws-actions/configure-aws-credentials`
-- Requires GitHub environment `ci` with OIDC trust configured
-
-### `.github/workflows/release.yaml`
-
-**Triggered:** On push to main
-
-**Process:**
-
-1. Analyze commits (conventional format: `feat:`, `fix:`, `BREAKING CHANGE:`)
-2. Generate release notes
-3. Update CHANGELOG.md
-4. Create GitHub release and tag
-5. Commit version bump
-
-**Release rules:**
-
-- `feat:` → MINOR bump (0.1.0 → 0.2.0)
-- `fix:` → PATCH bump (0.1.0 → 0.1.1)
-- `BREAKING CHANGE:` → MAJOR bump (0.1.0 → 1.0.0)
-- Other commits → no release
+Manual trigger only. The `push` and `pull_request` triggers are commented out. Enable them deliberately; they are not active today.
 
 ## Testing & Validation
 
-**Manual template validation:**
-
 ```bash
-aws cloudformation validate-template --template-body file://templates/s3-bucket.yaml
-aws cloudformation validate-template --template-body file://templates/s3-bucket-policy.yaml
+aws cloudformation validate-template --template-body file://cloudformation/template.yaml
 ```
 
-**Manual stack deployment:**
+Manual deployment (`--parameter-overrides` takes `Key=Value` pairs, not a file):
 
 ```bash
-# Deploy bucket to dev environment
 aws cloudformation deploy \
-  --template-file templates/s3-bucket.yaml \
-  --stack-name my-stack-dev \
-  --parameter-overrides file://parameters/dev.json \
-  --region us-east-1
-
-# Deploy policy after bucket is created
-aws cloudformation deploy \
-  --template-file templates/s3-bucket-policy.yaml \
-  --stack-name my-policy-dev \
-  --parameter-overrides file://parameters/policy-dev.json \
+  --template-file cloudformation/template.yaml \
+  --stack-name elara-agent-container-stack \
+  --parameter-overrides ProjectName=elara KmsKey=SB-KMS \
   --region us-east-1
 ```
 
-The CI workflow (ci.yaml) runs this full cycle automatically on PR, then cleans up.
+Validate after each template change. Note that `validate-template` does not check parameter keys in `parameters.json`; verify those by hand.
+
+## When Modifying the Template
+
+1. **Edit `cloudformation/template.yaml`**
+2. **Remove or add matching keys in `cloudformation/parameters.json`.** Unknown keys fail the deploy.
+3. **Keep `Metadata` in sync.** Remove deleted parameters from `ParameterGroups` and `ParameterLabels`.
+4. **Check that every `!Ref` and `!GetAtt` still resolves** to a remaining resource, parameter or output.
+5. **Validate** with `aws cloudformation validate-template`.
+6. **Warn about data loss.** Removing a nested stack deletes what it created on the next update. Check the resource's contents first.
 
 ## AWS Credentials & Environment Variables
 
-**GitHub environment variables required in `ci` environment:**
+GitHub environment variables used by the workflows in the `ci` environment:
 
 - `AWS_REGION`: CloudFormation deployment region
 - `AWS_ACCOUNT_ID`: AWS account to deploy into
-- `OIDC_ROLE_NAME`: IAM role name for OIDC trust (uses `arn:aws:iam::{ACCOUNT_ID}:role/{ROLE_NAME}`)
-- `CFN_TEMPLATES_S3_BUCKET`: S3 bucket where templates are stored
+- `OIDC_ROLE_NAME`: IAM role name for OIDC trust (`arn:aws:iam::{ACCOUNT_ID}:role/{ROLE_NAME}`)
 
-**OIDC setup:** The CI workflow uses AWS OIDC for keyless auth. The GitHub OIDC provider must trust the specified role.
+**OIDC setup:** Workflows authenticate with AWS OIDC, so the GitHub OIDC provider must trust the role.
 
-## Conventional Commits & Release Flow
+## Commit Convention
 
-This repo enforces conventional commits to drive semantic versioning:
+Use conventional commits:
 
 ```bash
 npx cz commit
 ```
 
-Commit types:
+Common types: `feat:`, `fix:`, `chore:`, `docs:`.
 
-- `feat: add support for X` → triggers MINOR release
-- `fix: correct behavior of Y` → triggers PATCH release
-- `chore: update deps` → no release
-- `docs: clarify README` → no release
+Semantic release is no longer configured (see commit `8e665f0`). Commit types do not trigger version bumps or releases.
 
-Only commits to `main` trigger releases. Feature branches use this format but releases happen on merge to main.
+## Branch Naming
 
-## When Modifying Templates
-
-1. **Edit the template YAML** in `templates/`
-2. **Update parameter files** in `parameters/` if new parameters added
-3. **Test locally** with `aws cloudformation validate-template`
-4. **Create a PR** with conventional commit message (e.g., `feat: add encryption key parameter`)
-5. **CI validates and deploys** to dev environment automatically
-6. **Merge to main** → release workflow creates version tag and GitHub release
-
-## Dev Container
-
-Pre-configured with:
-
-- Node.js 20
-- GitHub Copilot extension
-
-Use via VS Code: `code --remote-container-url <repo-url>`
-
-## Current Branch
-
-Main branch is the release branch. Feature work branches from here and merges back via PR. Branch naming follows: `{type}/CFN-{issue-number}-{slug}` (e.g., `feature/CFN-42-add-encryption`).
-
+Feature branches follow `{type}/CFN-{issue-number}-{slug}` (e.g., `feature/CFN-42-add-encryption`). The `create-branch.yaml` workflow creates these from assigned issues.

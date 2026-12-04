@@ -1,5 +1,4 @@
 {
-  "Environment": "devl",
   "KmsKey": "SB-KMS",
   "ProjectName": "elara",
   "CiSuffix": ""
