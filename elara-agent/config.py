@@ -6,16 +6,14 @@ Runtime with the *smallest possible change*. The only real difference from
 Module 02 is the entrypoint (BedrockAgentCoreApp) — the tools are still
 simulated and there is no Knowledge Base yet (that arrives in Module 04).
 
-This module reads just two values from a Secrets Manager secret (JSON object):
-  model_id  — Bedrock model ID
-  region    — AWS Region
+This module reads just two values from SSM Parameter Store under /elara/:
+  /elara/model_id  — Bedrock model ID
+  /elara/region    — AWS Region
 
-The secret name is taken from the AWS_SECRET environment vElarable. If it is
-unset (e.g. local development) or the secret cannot be read, the loader falls
-back to environment vElarables (MODEL_ID / AWS_REGION) and then the defaults.
+Set SSM_ENABLED=false for local development and use environment variables
+instead (MODEL_ID / AWS_REGION).
 """
 
-import json
 import logging
 import os
 
@@ -30,45 +28,37 @@ _DEFAULTS = {
 }
 
 
-def _load_from_secrets_manager(region: str) -> dict:
-    """Read config values from the secret named by the AWS_SECRET env var.
+def _ssm_enabled() -> bool:
+    return os.environ.get("SSM_ENABLED", "true").lower() != "false"
 
-    The secret's SecretString must be a JSON object, e.g.
-    {"model_id": "us.anthropic.claude-sonnet-4-6", "region": "us-east-1"}.
-    """
-    secret_name = os.environ.get(
-        "AWS_SECRET", "elara-app-secret-devl-us-east-1"
-    ).strip()
-    if not secret_name:
-        return {}
+
+def _load_from_ssm(region: str) -> dict:
+    prefix = os.environ.get("SSM_PREFIX", "/elara").rstrip("/")
     try:
-        client = boto3.client("secretsmanager", region_name=region)
-        response = client.get_secret_value(SecretId=secret_name)
-        values = json.loads(response["SecretString"])
-        if not isinstance(values, dict):
-            logger.warning(
-                "Secret %s is not a JSON object; using fallbacks", secret_name
-            )
-            return {}
-        return {str(key): str(value) for key, value in values.items()}
+        client = boto3.client("ssm", region_name=region)
+        paginator = client.get_paginator("get_parameters_by_path")
+        params = {}
+        for page in paginator.paginate(
+            Path=prefix,
+            Recursive=False,
+            WithDecryption=True,
+        ):
+            for parameter in page["Parameters"]:
+                key = parameter["Name"].removeprefix(prefix + "/")
+                params[key] = parameter["Value"]
+        return params
     except ClientError as error:
         logger.warning(
-            "Secrets Manager unavailable (%s); using fallbacks",
-            error.response["Error"]["Code"],
-        )
-        return {}
-    except (json.JSONDecodeError, KeyError, TypeError) as error:
-        logger.warning(
-            "Secret %s is not valid JSON (%s); using fallbacks", secret_name, error
+            "SSM unavailable (%s); using fallbacks", error.response["Error"]["Code"]
         )
         return {}
     except Exception as error:  # noqa: BLE001
-        logger.warning("Secrets Manager load failed (%s); using fallbacks", error)
+        logger.warning("SSM load failed (%s); using fallbacks", error)
         return {}
 
 
-def _resolve(key: str, secret: dict) -> str:
-    return secret.get(key) or os.environ.get(key.upper()) or _DEFAULTS[key]
+def _resolve(key: str, ssm: dict) -> str:
+    return ssm.get(key) or os.environ.get(key.upper()) or _DEFAULTS[key]
 
 
 class AgentConfig:
@@ -76,8 +66,8 @@ class AgentConfig:
 
     def __init__(self):
         self.region = os.environ.get("AWS_REGION", _DEFAULTS["region"])
-        secret = _load_from_secrets_manager(self.region)
-        self.model_id = _resolve("model_id", secret)
+        ssm = _load_from_ssm(self.region) if _ssm_enabled() else {}
+        self.model_id = _resolve("model_id", ssm)
 
     def __repr__(self):
         return f"AgentConfig(region={self.region!r}, model_id={self.model_id!r})"
