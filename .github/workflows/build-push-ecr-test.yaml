@@ -14,9 +14,30 @@ permissions:
   id-token: write   # the called workflow needs this, and a caller can only grant it, not restrict it
 
 jobs:
+  prepare:
+    name: Resolve ECR Repository
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    outputs:
+      ecr_repository: ${{ steps.name.outputs.ecr_repository }}
+    steps:
+      - id: name
+        env:
+          ENVIRONMENT: ${{ vars.AWS_ENVIRONMENT }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          if [ -z "$AWS_REGION" ]; then
+            echo "::error::AWS_REGION variable is not set in the '$ENVIRONMENT' environment"
+            exit 1
+          fi
+          ECR_REPOSITORY="elara-agent-core-${ENVIRONMENT}-${AWS_REGION}"
+          echo "ecr_repository=$ECR_REPOSITORY" >> "$GITHUB_OUTPUT"
+          echo "### ECR repository: \`$ECR_REPOSITORY\`" >> "$GITHUB_STEP_SUMMARY"
+
   push:
+    needs: prepare
     uses: subhamay-bhattacharyya-gha/ecr-build-push-reusable-wf/.github/workflows/build-push-ecr.yaml@feature/GHA-0003-initial-release-of-ecr-bu
     with:
       environment: ${{ inputs.environment }}
-      ecr_repository: elara
+      ecr_repository: ${{ needs.prepare.outputs.ecr_repository }}
       context: elara-agent

@@ -91,15 +91,60 @@ Resources:
         - Key: NestedStackPurpose
           Value: ECRRepository
 
+  ## SSM Parameter Nested Stack
+  SSMParameter:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested SSM Parameter Store template to publish the ECR repository name so other stacks and tools can look it up by project path"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create SSM parameters"
+          - "Parameter name must be unique within the AWS account and region"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-ssm-parameter/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        SSMParamName: "ecr_repo_name"
+        SSMParamValue: !GetAtt ECRRepository.Outputs.RepositoryName
+        SSMParamDescription: "ECR repository name for the agent-core container image"
+        CiSuffix: !Ref CiSuffix
+      Tags:
+        - Key: ManagedBy
+          Value: RootStack
+        - Key: NestedStackPurpose
+          Value: SSMParameter
+
 Outputs:
   ECRRepositoryName:
     Description: "Name of the ECR repository created by the nested stack"
     Value: !GetAtt ECRRepository.Outputs.RepositoryName
+    Export:
+      Name: !Sub "${AWS::StackName}-ECRRepositoryName"
 
-  ECRRepositoryNameArn:
-    Description: "Name of the ECR repository created by the nested stack"
+  ECRRepositoryArn:
+    Description: "ARN of the ECR repository created by the nested stack"
     Value: !GetAtt ECRRepository.Outputs.RepositoryArn
+    Export:
+      Name: !Sub "${AWS::StackName}-ECRRepositoryArn"
 
   ECRRepositoryUri:
     Description: "URI of the ECR repository created by the nested stack"
     Value: !GetAtt ECRRepository.Outputs.RepositoryUri
+    Export:
+      Name: !Sub "${AWS::StackName}-ECRRepositoryUri"
+
+  SSMParameterName:
+    Description: "Name of the SSM parameter created by the nested stack"
+    Value: !GetAtt SSMParameter.Outputs.ParameterName
+
+  SSMParameterArn:
+    Description: "ARN of the SSM parameter created by the nested stack"
+    Value: !GetAtt SSMParameter.Outputs.ParameterArn
+
+  SSMParameterValue:
+    Description: "Value of the SSM parameter created by the nested stack"
+    Value: !GetAtt SSMParameter.Outputs.ParameterValue
