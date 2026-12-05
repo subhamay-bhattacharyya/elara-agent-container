@@ -41,3 +41,4 @@ jobs:
       environment: ${{ inputs.environment }}
       ecr_repository: ${{ needs.prepare.outputs.ecr_repository }}
       context: elara-agent
+      dockerfile: elara-agent/Dockerfile
